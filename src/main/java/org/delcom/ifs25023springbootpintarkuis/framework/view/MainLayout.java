@@ -1,0 +1,182 @@
+package org.delcom.ifs25023springbootpintarkuis.framework.view;
+
+import org.delcom.ifs25023springbootpintarkuis.adapter.presenter.PintarKuisPresenter;
+import org.delcom.ifs25023springbootpintarkuis.adapter.storage.FileStorage;
+import org.delcom.ifs25023springbootpintarkuis.domain.entity.User;
+import org.delcom.ifs25023springbootpintarkuis.domain.repository.IUserRepository;
+import org.delcom.ifs25023springbootpintarkuis.framework.auth.AuthSession;
+import org.delcom.ifs25023springbootpintarkuis.usecase.MateriUseCase;
+import org.delcom.ifs25023springbootpintarkuis.usecase.PengaturanUseCase;
+import com.vaadin.flow.component.UI;
+import com.vaadin.flow.component.applayout.AppLayout;
+import com.vaadin.flow.component.applayout.DrawerToggle;
+import com.vaadin.flow.component.avatar.Avatar;
+import com.vaadin.flow.component.html.Aside;
+import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.html.H1;
+import com.vaadin.flow.component.html.Header;
+import com.vaadin.flow.component.html.Paragraph;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.icon.VaadinIcon;
+import com.vaadin.flow.component.menubar.MenuBar;
+import com.vaadin.flow.component.menubar.MenuBarVariant;
+import com.vaadin.flow.component.orderedlayout.FlexComponent;
+import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
+import com.vaadin.flow.component.sidenav.SideNav;
+import com.vaadin.flow.component.sidenav.SideNavItem;
+import com.vaadin.flow.router.AfterNavigationEvent;
+import com.vaadin.flow.router.AfterNavigationObserver;
+import com.vaadin.flow.router.BeforeEnterEvent;
+import com.vaadin.flow.router.BeforeEnterObserver;
+import com.vaadin.flow.router.PageTitle;
+
+import java.util.Optional;
+
+/**
+ * Kerangka halaman setelah login: drawer navigasi, judul halaman, dan menu avatar (Pengaturan, Keluar).
+ * Sekaligus penjaga rute: tanpa login, pengguna dialihkan ke /login.
+ */
+public class MainLayout extends AppLayout implements BeforeEnterObserver, AfterNavigationObserver {
+
+    private final IUserRepository userRepository;
+    private final MateriUseCase materiUseCase;
+    private final PintarKuisPresenter presenter;
+    private final PengaturanUseCase pengaturanUseCase;
+
+    private final H1 pageTitle = new H1("PintarKuis");
+    private final Aside drawerContent = new Aside();
+    private final Div accountMenuHost = new Div();
+
+    public MainLayout(IUserRepository userRepository, MateriUseCase materiUseCase, PintarKuisPresenter presenter,
+                      PengaturanUseCase pengaturanUseCase) {
+        this.userRepository = userRepository;
+        this.materiUseCase = materiUseCase;
+        this.presenter = presenter;
+        this.pengaturanUseCase = pengaturanUseCase;
+
+        setPrimarySection(Section.DRAWER);
+        pageTitle.addClassName("layout-title");
+        accountMenuHost.addClassName("account-menu-host");
+        drawerContent.addClassName("drawer-content");
+        drawerContent.getElement().setAttribute("aria-label", "Menu navigasi");
+
+        Div spacer = new Div();
+        spacer.getStyle().set("flex", "1");
+        DrawerToggle toggle = new DrawerToggle();
+        toggle.getElement().setAttribute("aria-label", "Buka atau tutup menu navigasi");
+        Header header = new Header(toggle, pageTitle, spacer, accountMenuHost);
+        header.getStyle().set("display", "flex").set("align-items", "center").set("width", "100%");
+        addToNavbar(true, header);
+        addToDrawer(drawerContent);
+    }
+
+    @Override
+    public void beforeEnter(BeforeEnterEvent event) {
+        Optional<User> user = AuthSession.currentUser(userRepository);
+        if (user.isEmpty()) {
+            event.forwardTo(LoginView.class);
+            return;
+        }
+        render(user.get());
+    }
+
+    @Override
+    public void afterNavigation(AfterNavigationEvent event) {
+        String title = Optional.ofNullable(getContent())
+                .map(content -> content.getClass().getAnnotation(PageTitle.class))
+                .map(PageTitle::value)
+                .orElse("PintarKuis");
+        pageTitle.setText(title);
+        Optional.ofNullable(getContent())
+                .ifPresent(content -> content.getElement().setAttribute("role", "main"));
+    }
+
+    /** Menggambar ulang drawer dan avatar (dipanggil setelah profil/foto berubah). */
+    public void refreshUser() {
+        AuthSession.currentUser(userRepository).ifPresent(this::render);
+    }
+
+    private void render(User user) {
+        ThemeSupport.apply(pengaturanUseCase.get(user.getId()).tema());
+        drawerContent.removeAll();
+        Div spacer = new Div();
+        spacer.addClassName("drawer-spacer");
+        drawerContent.add(brand(), navigation(user), spacer, tip(), identity(user));
+
+        accountMenuHost.removeAll();
+        accountMenuHost.add(accountMenu(user));
+    }
+
+    private Div brand() {
+        Div mark = new Div(VaadinIcon.BOOK.create());
+        mark.addClassName("brand-mark");
+        Span name = new Span("PintarKuis");
+        name.addClassName("brand-name");
+        Div brand = new Div(mark, name);
+        brand.addClassName("brand");
+        return brand;
+    }
+
+    private SideNav navigation(User user) {
+        SideNav nav = new SideNav();
+        nav.addItem(new SideNavItem("Dashboard", DashboardView.class, VaadinIcon.DASHBOARD.create()));
+        SideNavItem materi = new SideNavItem("Bank materi", MateriListView.class, VaadinIcon.BOOK.create());
+        Span count = new Span(String.valueOf(materiUseCase.list(user.getId(), "", false).size()));
+        count.addClassName("nav-count");
+        materi.setSuffixComponent(count);
+        nav.addItem(materi);
+        nav.addItem(new SideNavItem("Kuis saya", KuisListView.class, VaadinIcon.CLIPBOARD_CHECK.create()));
+        nav.addItem(new SideNavItem("Progres belajar", ProgresView.class, VaadinIcon.CHART.create()));
+        nav.addItem(new SideNavItem("Riwayat kuis", RiwayatView.class, VaadinIcon.CLOCK.create()));
+        nav.addItem(new SideNavItem("Pengaturan", PengaturanView.class, VaadinIcon.COG.create()));
+        if (user.isAdmin()) {
+            nav.addItem(new SideNavItem("Daftar pengguna", UsersView.class, VaadinIcon.USERS.create()));
+        }
+        return nav;
+    }
+
+    private Div tip() {
+        Span title = new Span("Simpan sekali, pelajari berkali-kali.");
+        title.getStyle().set("font-weight", "700");
+        Paragraph body = new Paragraph("Cukup panggil nomor atau judul materi. Tak perlu unggah ulang.");
+        Div tip = new Div(title, body);
+        tip.addClassName("drawer-tip");
+        return tip;
+    }
+
+    private Div identity(User user) {
+        Span name = new Span(user.getFullName());
+        name.addClassName("identity-name");
+        Span role = new Span(presenter.roleLabel(user.getRole()) + " · @" + user.getUsername());
+        role.addClassName("identity-role");
+        Div identity = new Div(name, role);
+        identity.addClassName("identity");
+        return identity;
+    }
+
+    private MenuBar accountMenu(User user) {
+        Avatar avatar = new Avatar(user.getFullName());
+        if (user.hasPhoto()) {
+            avatar.setImage(FileStorage.publicUrl(user.getPhotoPath()));
+        }
+        avatar.addClassName("nav-avatar");
+        Span firstName = new Span(user.getFullName().split("\\s+")[0]);
+        firstName.addClassName("nav-username");
+        HorizontalLayout trigger = new HorizontalLayout(avatar, firstName);
+        trigger.setAlignItems(FlexComponent.Alignment.CENTER);
+        trigger.setSpacing(true);
+
+        MenuBar menuBar = new MenuBar();
+        menuBar.addThemeVariants(MenuBarVariant.LUMO_TERTIARY_INLINE);
+        var root = menuBar.addItem(trigger);
+        root.getSubMenu().addItem("Pengaturan", event -> UI.getCurrent().navigate(PengaturanView.class));
+        root.getSubMenu().addItem("Keluar", event -> logout());
+        return menuBar;
+    }
+
+    private void logout() {
+        AuthSession.logout();
+        // Muat ulang penuh agar seluruh state UI lama dibuang.
+        UI.getCurrent().getPage().setLocation("/login");
+    }
+}

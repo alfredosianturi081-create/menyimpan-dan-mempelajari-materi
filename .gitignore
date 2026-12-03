@@ -1,0 +1,37 @@
+HELP.md
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### Rahasia dan unggahan ###
+.env
+!.env.example
+uploads/
+materi-files/
+
+### Vaadin (dibuat otomatis) ###
+node_modules/
+node/
+package.json
+package-lock.json
+vite.config.ts
+vite.generated.ts
+tsconfig.json
+types.d.ts
+src/main/frontend/generated/
+src/main/bundles/
+
+### STS / IntelliJ / VS Code ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+.idea
+*.iws
+*.iml
+*.ipr
+.vscode/
