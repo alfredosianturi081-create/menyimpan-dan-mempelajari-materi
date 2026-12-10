@@ -1,2 +1,6 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Jenkinsfile dan skrip shell harus LF agar tidak berubah saat checkout di Windows
+Jenkinsfile text eol=lf
+*.sh text eol=lf

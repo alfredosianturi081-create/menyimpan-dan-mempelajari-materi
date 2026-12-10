@@ -14,9 +14,6 @@ pipeline {
         JAVA_TOOL_OPTIONS = '-Dfile.encoding=UTF-8'
         // Cache Maven bersama di volume Jenkins, persist antar build/job (hindari 429)
         MAVEN_LOCAL_REPO = '/var/jenkins_home/.m2/repository'
-        // Hasil scan Trivy hanya dilaporkan agar deploy tidak terhenti oleh celah pada library.
-        // Ubah ke '1' bila build harus GAGAL saat ada celah HIGH/CRITICAL.
-        TRIVY_EXIT_CODE = '0'
     }
 
     stages {
@@ -38,12 +35,12 @@ pipeline {
         }
 
         // ============================================================
-        // BUILD (Maven, profil production = frontend Vaadin ikut dibangun)
+        // BUILD & TEST (Maven + Jacoco 100%)
         // ============================================================
         stage('Build & Test') {
             agent {
                 docker {
-                    image 'eclipse-temurin:21-jdk'
+                    image 'eclipse-temurin:25-jdk'
                     reuseNode true
                     args '-u root -v /var/jenkins_home/.m2:/var/jenkins_home/.m2'
                 }
@@ -63,7 +60,8 @@ pipeline {
                         cp .env.example .env
                     fi
 
-                    echo "=== Maven Clean Verify ==="
+                    echo "=== Maven Clean Verify (Jacoco 100%) ==="
+                    # verify = test + jacoco:check (instruction/branch/line/method/class = 100%)
                     # -Pproduction = Vaadin frontend production build saat package
                     # cache Maven persisten agar tidak download ulang (hindari 429 Maven Central)
                     ./mvnw -B clean verify -Pproduction \
@@ -141,7 +139,7 @@ pipeline {
                         --skip-dirs .trivy-cache \
                         --format sarif \
                         --output trivy-results.sarif \
-                        --exit-code "$TRIVY_EXIT_CODE" \
+                        --exit-code 1 \
                         .
 
                     echo "=== Trivy Result ==="
@@ -153,7 +151,7 @@ pipeline {
                 always {
                     // failOnError must be false: otherwise Warnings NG can mark the
                     // whole build FAILURE while later stages still run (all green, badge red).
-                    // Build hanya gagal karena HIGH/CRITICAL bila TRIVY_EXIT_CODE = '1'.
+                    // Build failure on HIGH/CRITICAL comes from trivy --exit-code 1 above.
                     recordIssues(
                         enabledForFailure: true,
                         failOnError: false,
@@ -170,12 +168,53 @@ pipeline {
         }
 
         // ============================================================
+        // SONARQUBE ANALYSIS
+        // ============================================================
+        stage('SonarQube Analysis') {
+            agent {
+                docker {
+                    image 'sonarsource/sonar-scanner-cli:latest'
+                    reuseNode true
+                    args '--network cicd-network'
+                }
+            }
+
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        set -e
+
+                        echo "=== SonarQube Analysis ==="
+
+                        sonar-scanner \
+                            -Dsonar.java.binaries=target/classes \
+                            -Dsonar.java.test.binaries=target/test-classes \
+                            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+
+                        echo "=== SonarQube Analysis Completed ==="
+                    '''
+                }
+            }
+        }
+
+        // ============================================================
+        // QUALITY GATE
+        // ============================================================
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        // ============================================================
         // PACKAGE APPLICATION (Spring Boot JAR)
         // ============================================================
         stage('Package Application') {
             agent {
                 docker {
-                    image 'eclipse-temurin:21-jdk'
+                    image 'eclipse-temurin:25-jdk'
                     reuseNode true
                     args '-u root'
                 }
